@@ -2,182 +2,243 @@
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 
-// --- Game Objects ---
+// --- Game Configuration ---
+const TILE_SIZE = 40;
+const MAP_COLS = canvas.width / TILE_SIZE; // 20
+const MAP_ROWS = canvas.height / TILE_SIZE; // 15
 
-// Player object
-const player = {
-    x: canvas.width / 2,
-    y: 50, // Start at the top
-    width: 40,
-    height: 40,
-    color: '#ff6347', // A friendly tomato red
-    speed: 5
-};
-
-// Keyboard input state
-const keys = {
-    ArrowUp: false,
-    ArrowDown: false,
-    ArrowLeft: false,
-    ArrowRight: false
+// --- Game Assets (Placeholders) ---
+const COLORS = {
+    player: '#ff6347', // Tomato Red
+    ground: '#a0d468', // Light Green
+    grass: '#8cc152'  // Darker Green for "tall grass"
 };
 
 // --- Game State ---
-let score = 0;
-let difficulty = 1;
-let currentProblem = {};
-let answerObjects = [];
-let message = '';
-let messageColor = '#000';
-let messageTimeout = 0;
+let gameState = 'world'; // 'world', 'battle', or 'animaldex'
+const player = {
+    x: 10, // Player's column on the grid
+    y: 7,  // Player's row on the grid
+};
+const animals = [
+    { name: 'Squirrel', color: '#9d8170', level: 1 },
+    { name: 'Rabbit', color: '#c7c7c7', level: 2 },
+    { name: 'Fox', color: '#f59e0b', level: 3 }
+];
+const animalCollection = new Set();
+let currentOpponent = null;
+let battleState = {
+    problemsSolved: 0,
+    currentProblem: null,
+    playerAnswer: '',
+    feedback: '',
+    feedbackTimeout: 0
+};
+
+// 0 = ground, 1 = tall grass
+const map = [
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,1,1,1,1,1,1,0,0,0,0,1,1,1,1,1,1,0,0],
+    [0,0,1,1,1,1,1,1,0,0,0,0,1,1,1,1,1,1,0,0],
+    [0,0,1,1,1,1,1,1,0,0,0,0,1,1,1,1,1,1,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,1,1,1,1,1,1,0,0,0,0,0,0,0],
+    [0,0,1,1,1,1,1,1,0,0,0,0,1,1,1,1,1,1,0,0],
+    [0,0,1,1,1,1,1,1,0,0,0,0,1,1,1,1,1,1,0,0],
+    [0,0,1,1,1,1,1,1,0,0,0,0,1,1,1,1,1,1,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+];
+
+// --- Drawing Functions ---
+
+function drawWorld() {
+    for (let row = 0; row < MAP_ROWS; row++) {
+        for (let col = 0; col < MAP_COLS; col++) {
+            const tile = map[row][col];
+            ctx.fillStyle = tile === 1 ? COLORS.grass : COLORS.ground;
+            ctx.fillRect(col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+        }
+    }
+    ctx.fillStyle = COLORS.player;
+    ctx.fillRect(player.x * TILE_SIZE, player.y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+}
+
+function drawBattle() {
+    ctx.fillStyle = '#d4d4d8';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = currentOpponent.color;
+    ctx.fillRect(canvas.width / 2 - 50, 80, 100, 100);
+    ctx.fillStyle = '#000';
+    ctx.font = '24px "Comic Sans MS"';
+    ctx.textAlign = 'center';
+    ctx.fillText(currentOpponent.name, canvas.width / 2, 210);
+    ctx.font = '48px "Comic Sans MS"';
+    ctx.fillText(battleState.currentProblem.text, canvas.width / 2, 300);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(canvas.width / 2 - 100, 350, 200, 60);
+    ctx.fillStyle = '#000';
+    ctx.font = '40px "Comic Sans MS"';
+    ctx.fillText(battleState.playerAnswer || '_', canvas.width / 2, 400);
+    ctx.font = '24px "Comic Sans MS"';
+    ctx.fillText(`Progress: ${battleState.problemsSolved} / 5`, canvas.width / 2, 500);
+
+    if (battleState.feedbackTimeout > 0) {
+        ctx.fillStyle = battleState.feedback === 'Correct!' ? '#22c55e' : '#ef4444';
+        ctx.font = '30px "Comic Sans MS"';
+        ctx.fillText(battleState.feedback, canvas.width / 2, 550);
+    }
+}
+
+function drawAnimalDex() {
+    ctx.fillStyle = '#f4f4f5'; // Light gray background
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000';
+    ctx.font = '40px "Comic Sans MS"';
+    ctx.textAlign = 'center';
+    ctx.fillText('My Animal Collection', canvas.width / 2, 60);
+
+    const collected = Array.from(animalCollection);
+    if (collected.length === 0) {
+        ctx.font = '24px "Comic Sans MS"';
+        ctx.fillText('No animals collected yet!', canvas.width / 2, canvas.height / 2);
+    } else {
+        const itemSize = 100;
+        const padding = 20;
+        const itemsPerRow = 5;
+        collected.forEach((animalName, index) => {
+            const animal = animals.find(a => a.name === animalName);
+            if (!animal) return;
+
+            const row = Math.floor(index / itemsPerRow);
+            const col = index % itemsPerRow;
+            const x = 150 + col * (itemSize + padding);
+            const y = 150 + row * (itemSize + padding);
+
+            ctx.fillStyle = animal.color;
+            ctx.fillRect(x, y, itemSize, itemSize);
+            ctx.fillStyle = '#000';
+            ctx.font = '16px "Comic Sans MS"';
+            ctx.fillText(animal.name, x + itemSize / 2, y + itemSize + 15);
+        });
+    }
+     ctx.font = '20px "Comic Sans MS"';
+     ctx.fillText("Press 'd' or 'Escape' to close", canvas.width / 2, canvas.height - 40);
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (gameState === 'world') drawWorld();
+    else if (gameState === 'battle') drawBattle();
+    else if (gameState === 'animaldex') drawAnimalDex();
+}
 
 // --- Game Logic ---
 
-function generateProblem() {
-    // Increase numbers based on difficulty. Starts with sums up to 5.
-    const maxNumber = Math.floor(difficulty / 2) + 4;
-    const num1 = Math.floor(Math.random() * maxNumber) + 1;
-    const num2 = Math.floor(Math.random() * maxNumber) + 1;
-    const correctAnswer = num1 + num2;
+function generateBattleProblem() {
+    const level = currentOpponent.level;
+    const maxNum = level * 5;
+    const num1 = Math.floor(Math.random() * maxNum) + 1;
+    const num2 = Math.floor(Math.random() * maxNum) + 1;
+    battleState.currentProblem = { text: `${num1} + ${num2} = ?`, answer: num1 + num2 };
+    battleState.playerAnswer = '';
+}
 
-    currentProblem = {
-        text: `${num1} + ${num2} = ?`,
-        correctAnswer: correctAnswer
-    };
-
-    // Create answer options
-    answerObjects = [];
-    const correctIndex = Math.floor(Math.random() * 3);
-    const answers = new Set([correctAnswer]); // Use a set to avoid duplicate answers
-
-    for (let i = 0; i < 3; i++) {
-        let value;
-        if (i === correctIndex) {
-            value = correctAnswer;
+function checkAnswer() {
+    if (parseInt(battleState.playerAnswer, 10) === battleState.currentProblem.answer) {
+        battleState.problemsSolved++;
+        battleState.feedback = 'Correct!';
+        if (battleState.problemsSolved >= 5) {
+            winBattle();
         } else {
-            // Generate a plausible but incorrect answer nearby
-            do {
-                const offset = (Math.floor(Math.random() * 5) - 2) || 1; // Avoid offset of 0
-                value = correctAnswer + offset;
-            } while (answers.has(value) || value < 0);
+            generateBattleProblem();
         }
-        answers.add(value);
+    } else {
+        battleState.feedback = 'Try again!';
+        battleState.playerAnswer = '';
+    }
+    battleState.feedbackTimeout = 90;
+}
 
-        answerObjects.push({
-            x: 150 + i * 200, // Position them across the screen
-            y: canvas.height - 150,
-            width: 80,
-            height: 80,
-            color: '#4682b4', // A friendly steel blue
-            value: value,
-            isCorrect: value === correctAnswer
-        });
+function startBattle() {
+    const animalIndex = Math.floor(Math.random() * animals.length);
+    currentOpponent = animals[animalIndex];
+    gameState = 'battle';
+    battleState = { problemsSolved: 0, playerAnswer: '', feedback: '', feedbackTimeout: 0 };
+    generateBattleProblem();
+}
+
+function winBattle() {
+    if (currentOpponent) {
+        animalCollection.add(currentOpponent.name);
+    }
+    endBattle();
+}
+
+function endBattle() {
+    gameState = 'world';
+    currentOpponent = null;
+}
+
+function checkForEncounter() {
+    if (map[player.y][player.x] === 1) {
+        if (Math.random() < 0.2) { // 20% chance
+            startBattle();
+        }
     }
 }
 
-function checkCollision(rect1, rect2) {
-    return (
-        rect1.x < rect2.x + rect2.width &&
-        rect1.x + rect1.width > rect2.x &&
-        rect1.y < rect2.y + rect2.height &&
-        rect1.y + rect1.height > rect2.y
-    );
-}
+function handleKeyPress(e) {
+    e.preventDefault();
 
-function handleCollision() {
-    answerObjects.forEach(answer => {
-        if (checkCollision(player, answer)) {
-            if (answer.isCorrect) {
-                score += 10;
-                difficulty++;
-                message = 'Correct! Great job!';
-                messageColor = '#2e8b57'; // Sea Green
-                generateProblem();
-            } else {
-                score = Math.max(0, score - 5); // Don't go below zero
-                message = 'Not quite, try again!';
-                messageColor = '#dc143c'; // Crimson Red
+    switch (gameState) {
+        case 'world':
+            const oldX = player.x, oldY = player.y;
+            switch (e.key) {
+                case 'ArrowUp':
+                    if (player.y > 0) player.y--;
+                    break;
+                case 'ArrowDown':
+                    if (player.y < MAP_ROWS - 1) player.y++;
+                    break;
+                case 'ArrowLeft':
+                    if (player.x > 0) player.x--;
+                    break;
+                case 'ArrowRight':
+                    if (player.x < MAP_COLS - 1) player.x++;
+                    break;
+                case 'd':
+                    gameState = 'animaldex';
+                    break;
             }
-            // Reset player position after an answer
-            player.x = canvas.width / 2;
-            player.y = 50;
+            if (player.x !== oldX || player.y !== oldY) {
+                checkForEncounter();
+            }
+            break;
 
-            // Show message for a short time
-            messageTimeout = 120; // 120 frames = ~2 seconds
-        }
-    });
+        case 'battle':
+            if (e.key >= '0' && e.key <= '9') battleState.playerAnswer += e.key;
+            if (e.key === 'Backspace') battleState.playerAnswer = battleState.playerAnswer.slice(0, -1);
+            if (e.key === 'Enter' && battleState.playerAnswer) checkAnswer();
+            if (e.key === 'Escape') endBattle(); // Keep for testing
+            break;
+
+        case 'animaldex':
+            if (e.key === 'd' || e.key === 'Escape') gameState = 'world';
+            break;
+    }
 }
 
-// This function will update the game state for each frame
 function update() {
-    // Move player based on which keys are pressed
-    if (keys.ArrowUp && player.y > 0) {
-        player.y -= player.speed;
-    }
-    if (keys.ArrowDown && player.y < canvas.height - player.height) {
-        player.y += player.speed;
-    }
-    if (keys.ArrowLeft && player.x > 0) {
-        player.x -= player.speed;
-    }
-    if (keys.ArrowRight && player.x < canvas.width - player.width) {
-        player.x += player.speed;
-    }
-
-    handleCollision();
-
-    if (messageTimeout > 0) {
-        messageTimeout--;
+    if (battleState.feedbackTimeout > 0) {
+        battleState.feedbackTimeout--;
     }
 }
 
-// This function will draw everything on the canvas
-function draw() {
-    // Clear the canvas
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Draw the player
-    ctx.fillStyle = player.color;
-    ctx.fillRect(player.x, player.y, player.width, player.height);
-
-    // Draw the answer objects
-    answerObjects.forEach(answer => {
-        ctx.fillStyle = answer.color;
-        ctx.fillRect(answer.x, answer.y, answer.width, answer.height);
-        ctx.fillStyle = '#fff';
-        ctx.font = '30px "Comic Sans MS", "Chalkboard SE", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(answer.value, answer.x + answer.width / 2, answer.y + answer.height / 2);
-    });
-
-    // Draw the score and difficulty
-    ctx.fillStyle = '#000';
-    ctx.font = '24px "Comic Sans MS", "Chalkboard SE", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.fillText(`Score: ${score}`, 20, 20);
-    ctx.fillText(`Level: ${difficulty}`, canvas.width - 120, 20);
-
-
-    // Draw the math problem
-    ctx.fillStyle = '#000';
-    ctx.font = '40px "Comic Sans MS", "Chalkboard SE", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.fillText(currentProblem.text, canvas.width / 2, 80);
-
-    // Draw feedback message
-    if (messageTimeout > 0) {
-        ctx.fillStyle = messageColor;
-        ctx.font = '30px "Comic Sans MS", "Chalkboard SE", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(message, canvas.width / 2, canvas.height / 2 - 60);
-    }
-}
-
-// The main game loop
 function gameLoop() {
     update();
     draw();
@@ -185,23 +246,7 @@ function gameLoop() {
 }
 
 // --- Event Listeners ---
+window.addEventListener('keydown', handleKeyPress);
 
-// Listen for key presses to move the player
-window.addEventListener('keydown', (e) => {
-    if (e.key in keys) {
-        e.preventDefault(); // Prevent arrow keys from scrolling the page
-        keys[e.key] = true;
-    }
-});
-
-// Listen for key releases
-window.addEventListener('keyup', (e) => {
-    if (e.key in keys) {
-        e.preventDefault();
-        keys[e.key] = false;
-    }
-});
-
-// --- Start the Game ---
-generateProblem();
+// --- Initial Start ---
 gameLoop();
